@@ -1,10 +1,10 @@
 local bindings = {
-    [3458]  = { [3458]  = {"corr_roof1", "Metalox64", "Metal1_128"} },
-    [8838]  = { [8838]  = {"corr_roof1", "Metalox64", "Metal1_128"} },
+    [3458]  = { [3458]  = {"*"} },
+    [8838]  = { [8838]  = {"*"} },
     [6959]  = { [6959]  = {"greyground256128"} },
     [3095]  = { [3095]  = {"sam_camo", "bonyrd_skin2"} },
     [8171]  = { [8171]  = {"ws_runwaytarmac", "white"} },
-    [18450] = { [18450] = {"Tar_1line256HV", "pavea256", "BLOCK2", "stormdrain4_nt", "des_facmetal"} },
+    [18450] = { [18450] = {"*"} },
     [8858]  = { [8858]  = {"ws_traintrax1"}, [88581] = {"ws_traingravel"} },
     [7657]  = { [7657]  = {"Gen_Meshfencing", "steel64"}, [76571] = {"banding3c_64HV", "trespasign1_256"} },
     [3331]  = { [3331]  = {"des_facmetalsoild", "des_factower", "des_facmetal", "des_byframe1"} },
@@ -12,6 +12,9 @@ local bindings = {
     [2774]  = { [2774]  = {"cj_white_wall2", "CJ_GALVANISED", ""} },
     [3877]  = { [3877]  = {"sfe_arch10", "sfxref_flagpole"}, [38771] = {"sfxref_lite2c"} },
 }
+
+bindings[8558] = bindings[3458]
+bindings[18449] = bindings[18450]
 
 local custom = {}
 for _, key in ipairs({3458, 8838, 3095, 34580, 30950}) do
@@ -35,94 +38,115 @@ local function customRoad(object)
     end
 end
 
-local sourceCode
-local shaders, active = {}, {}
-local pending = {}
+local shaders, active, pending, warned = {}, {}, {}, {}
+local ready, timer, announced, scanTimer
+local apply
 
-local function material(key)
-    if shaders[key] == nil then
-        local fx = dxCreateShader("#define SKIN "..key.."\n"..sourceCode, 6, 0, false, "object")
-        shaders[key] = fx or false
-        if not fx then
-            outputDebugString("[Pegasus Shades] Shader "..key.." unavailable. Keeping original material.", 2)
-        end
+local function retryPending()
+    timer = nil
+    local batch = pending
+    pending = {}
+    for key, fx in pairs(shaders) do
+        if not fx then shaders[key] = nil end
     end
-    return shaders[key]
+    for object, attempt in pairs(batch) do
+        if isElement(object) then apply(object, attempt) end
+    end
+end
+
+local function retry(object, attempt)
+    if attempt >= 3 then return end
+    pending[object] = attempt + 1
+    if not timer then timer = setTimer(retryPending, 350, 1) end
 end
 
 local function detach(object)
+    pending[object] = nil
     local set = active[object]
     if not set then return end
     for key, names in pairs(set) do
-        local fx = shaders[key]
-        if fx then
-            for _, name in ipairs(names) do
-                engineRemoveShaderFromWorldTexture(fx, name, object)
-            end
+        for _, name in ipairs(names) do
+            engineRemoveShaderFromWorldTexture(shaders[key], name, object)
         end
     end
     active[object] = nil
 end
 
-local function apply(object)
-    if not sourceCode or getElementType(object) ~= "object" then return end
-    if not isElementStreamedIn(object) then return detach(object) end
+apply = function(object, attempt)
+    if not ready or active[object] or getElementType(object) ~= "object" then return end
     local model = getElementModel(object)
+    if not isElementStreamedIn(object) then
+        if bindings[model] or (getElementID(object) or ""):match("^BTD [LD] %d+ ") then
+            retry(object, attempt)
+        end
+        return
+    end
     local set = bindings[model] or customRoad(object)
-    if active[object] == set then return end
-    detach(object)
-    if not set then return end
+    if not set then
+        if (getElementID(object) or ""):match("^BTD [LD] %d+ ") then retry(object, attempt) end
+        return
+    end
+    pending[object] = nil
+    local bound, complete = {}, true
     for key, names in pairs(set) do
-        local fx = material(key)
-        if fx then
-            for _, name in ipairs(names) do
-                engineApplyShaderToWorldTexture(fx, name, object)
+        if shaders[key] == nil then
+            shaders[key] = dxCreateShader("pegasus_shades/pegasus.fx", {SKIN=tostring(key)}, 6, 0, false, "object") or false
+        end
+        local fx = shaders[key]
+        for _, name in ipairs(names) do
+            if fx and engineApplyShaderToWorldTexture(fx, name, object) then
+                bound[key] = bound[key] or {}
+                table.insert(bound[key], name)
+            else
+                complete = false
+                if attempt == 3 and not warned[key] then
+                    local reason = fx and "Cannot bind texture " .. name or "Cannot compile pegasus.fx"
+                    outputDebugString("[Pegasus Shades] "..reason.." for model "..model, 2)
+                    warned[key] = true
+                end
             end
         end
     end
-    active[object] = set
+    if next(bound) then active[object] = complete and set or bound end
+    if not complete and attempt < 3 then
+        detach(object)
+        retry(object, attempt)
+    elseif complete and not announced then
+        announced = true
+        outputDebugString("[Pegasus Shades] Shader applied to model "..model, 3)
+    end
 end
 
-local function recheckSwaps()
-    for object in pairs(pending) do
-        pending[object] = nil
-        if isElement(object) then apply(object) end
+local function scan()
+    for _, object in ipairs(getElementsByType("object", root, true)) do
+        if not pending[object] then apply(object, 0) end
     end
 end
 
 addEventHandler("onClientResourceStart", resourceRoot, function()
-    local file = fileOpen("pegasus_shades/pegasus.fx", true)
-    if file then
-        sourceCode = fileRead(file, fileGetSize(file))
-        fileClose(file)
-    end
-    if not sourceCode or sourceCode == "" then
-        sourceCode = nil
-        outputDebugString("[Pegasus Shades] Cannot read pegasus_shades/pegasus.fx", 1)
-        return
-    end
-    for _, object in ipairs(getElementsByType("object", root, true)) do apply(object) end
+    ready = true
+    outputDebugString("[Pegasus Shades] v1.2 loaded", 3)
+    scan()
+    scanTimer = setTimer(scan, 500, 1)
 end, false)
 
-addEventHandler("onClientElementStreamIn", root, function() apply(source) end)
+addEventHandler("onClientElementStreamIn", root, function() apply(source, 0) end)
 addEventHandler("onClientElementStreamOut", root, function() detach(source) end)
-addEventHandler("onClientElementModelChange", root, function(oldModel, newModel)
+addEventHandler("onClientElementModelChange", root, function()
     detach(source)
-    apply(source)
-    if custom[oldModel] and not bindings[newModel] and getElementType(source) == "object"
-        and (getElementID(source) or ""):match("^BTD [LD] %d+ ") then
-        if not next(pending) then setTimer(recheckSwaps, 100, 1) end
-        pending[source] = true
-    end
+    apply(source, 0)
 end)
 addEventHandler("onClientElementDestroy", root, function()
-    active[source] = nil
+    active[source], pending[source] = nil, nil
 end)
 addEventHandler("onClientResourceStop", resourceRoot, function()
+    ready = false
+    if scanTimer and isTimer(scanTimer) then killTimer(scanTimer) end
+    if timer and isTimer(timer) then killTimer(timer) end
     for object in pairs(active) do
         if isElement(object) then detach(object) end
     end
     for _, fx in pairs(shaders) do
-        if isElement(fx) then destroyElement(fx) end
+        if fx then destroyElement(fx) end
     end
 end, false)
