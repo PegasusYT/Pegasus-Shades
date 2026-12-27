@@ -1,0 +1,15 @@
+<meta>
+    <info name="Pegasus Shades" author="Pegasus" type="script" version="1.2.0" />
+    <min_mta_version client="1.6.0-9.22271" server="1.6.0-9.22271" />
+    <file src="pegasus_shades/pegasus.fx" />
+    <file src="pegasus_shades/panels.txd" />
+    <file src="pegasus_shades/3458.dff" />
+    <file src="pegasus_shades/8838.dff" />
+    <file src="pegasus_shades/6959.dff" />
+    <file src="pegasus_shades/3095.dff" />
+    <file src="pegasus_shades/8171.dff" />
+    <file src="pegasus_shades/18450.dff" />
+    <file src="pegasus_shades/8858.dff" />
+    <script src="pegasus_shades/client.lua" type="client" />
+    <script src="pegasus_shades/autoshade.lua" type="client" />
+</meta>
